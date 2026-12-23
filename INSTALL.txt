@@ -1,0 +1,19 @@
+ATLAS MENU 1.0.0 - Windows 10 or 11 x64 - Single player
+Made for GTA VI build 1.0.2.1, with VODKA and VISE.
+The game, VODKA and VISE are not bundled.
+
+ENGLISH
+1. Close the game and VODKA.
+2. Copy the "plugins" folder into the folder that contains vodka.exe.
+3. Launch the game in borderless or windowed mode, then press End to open the menu.
+The menu only goes online when you open "My mods".
+Uninstall: close the game and VODKA, then delete plugins/Atlas_Menu.asi, .ini and .log,
+and the plugins/Atlas_Menu folder.
+
+FRANCAIS
+1. Fermez le jeu et VODKA.
+2. Copiez le dossier "plugins" dans le dossier qui contient vodka.exe.
+3. Lancez le jeu en mode fenetre ou sans bordure, puis appuyez sur Fin pour ouvrir le menu.
+Le menu ne va sur Internet que si vous ouvrez "Mes mods".
+Desinstaller : fermez le jeu et VODKA, puis supprimez plugins/Atlas_Menu.asi, .ini et .log,
+et le dossier plugins/Atlas_Menu.
