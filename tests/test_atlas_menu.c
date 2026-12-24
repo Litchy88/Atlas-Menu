@@ -20,7 +20,9 @@ static BOOL WINAPI fake_get(DWORD flags, LPCWSTR n, HMODULE *m) {
     if (i < 0 || !mod_here[i]) return FALSE;
     kept_mods++; *m = (HMODULE)(intptr_t)(i + 1); return TRUE;
 }
+static int fake_ui(void *out, unsigned size); static volatile LONG phone_here = 1;
 static FARPROC WINAPI fake_proc(HMODULE m, LPCSTR n) {
+    if (!strcmp(n, "vise_core_get_gameui_api")) return phone_here ? (FARPROC)(void *)fake_ui : NULL;
     intptr_t i = (intptr_t)m - 1; if (i != 0 && i != 1) return GetProcAddress(m, n);
     return mod_here[i] == 3 || strcmp(n, "atlas_link_v1") ? NULL : (FARPROC)(void *)(i ? link1 : link0);
 }
@@ -33,22 +35,25 @@ static wchar_t list_url[96]; // jamais atteint : personne n'écoute là
 #define SHOP_LOCAL
 #define SHOP_HOME L"http://127.0.0.1:9/"
 #define SHOP_LIST list_url
+static volatile LONG fake_pad;
+#define PAD_STATE(now) ((unsigned)fake_pad)
 #include "../src/atlas_menu.c"
 #define CHECK(c) do { if (!(c)) { printf("ECHEC ligne %d: %s\n", __LINE__, #c); exit(1); } } while (0)
 
-static vise_tick_fn ticker; static char said[8192]; static int paused, calls, refuse; static uint64_t caller = 41; // script du jeu d'où VISE nous appelle
+static vise_tick_fn ticker; static char said[8192]; static int paused, calls, refuse, jump, duck, phone; static uint64_t caller = 41; // script du jeu d'où VISE nous appelle
 static void VISE_CALL f_log(void *c, vise_log_level_t l, vise_str_view_t m) { (void)c; (void)l; if (strlen(said) + m.len + 2 < sizeof said) { strncat(said, m.data, m.len); strcat(said, "\n"); } }
 static vise_status_t VISE_CALL f_tick(void *c, vise_tick_fn f, void *u, vise_handle_t *h) { (void)c; (void)u; ticker = f; h->id = 1; return VISE_OK; }
 static vise_status_t VISE_CALL f_untick(void *c, vise_handle_t h) { (void)c; (void)h; ticker = NULL; return VISE_OK; }
 static vise_status_t VISE_CALL f_native(void *c, uint64_t hash, vise_native_ctx_v1 *n) {
     (void)c;
     if (hash == THIS_SCRIPT_ID) { n->return_count = caller != 0; n->returns[0] = 0xABCD00000000 | caller; return caller ? VISE_OK : VISE_ERR_NOT_FOUND; }
+    if (hash == 0xF863094301664992ULL && n->arg_count == 3 && !n->args[0] && n->args[2] == 1) { jump += n->args[1] == 0xD9D0E1C0; duck += n->args[1] == 0xDB096B85; phone += n->args[1] == 0x4CF871D0; return VISE_OK; }
     if (hash != SET_GAME_PAUSED || n->arg_count != 1 || n->args[0] > 1) return VISE_ERR_INVALID_ARG;
     if (refuse) return VISE_ERR_UNAVAILABLE;
     calls++; paused = (int)n->args[0]; return VISE_OK;
 }
 static volatile LONG blocked; static void fake_block(uint32_t what) { blocked = (LONG)what; }
-static vise_host_api_v1 h;
+static vise_host_api_v1 h; static int h_ui;
 static vise_plugin_info_v1 info;
 
 static void test_pause(void) { // sans fil d'affichage : on joue son rôle
@@ -66,6 +71,15 @@ static void test_pause(void) { // sans fil d'affichage : on joue son rôle
     block = fake_block; blocked = 0; menu_at = (LONG)GetTickCount(); ticker(NULL, .016); CHECK(blocked == 1);
     blocked = 0; menu_at = (LONG)GetTickCount() - 300; ticker(NULL, .016); CHECK(!blocked);
     CHECK(strstr(said, "game paused") && strstr(said, "game resumed"));
+    ticker = NULL;
+}
+static void test_commandes(void) { // le bouton qui ferme le menu ne doit pas agir dans le jeu à la reprise : Croix faisait sauter, Rond s'accroupir
+    host = &h; ticker = tick; block = fake_block; menu_open = 0; for (int i = 0; i < 12; i++) ticker(NULL, .016);
+    Sleep(550); jump = 0; ticker(NULL, .016); CHECK(!jump); // sans menu, on ne touche pas aux commandes
+    menu_open = 1; beat = (LONG)GetTickCount(); ticker(NULL, .016); ticker(NULL, .016); CHECK(paused && jump);
+    menu_open = 0; menu_at = (LONG)GetTickCount() - 300; jump = duck = phone = 0; ticker(NULL, .016); CHECK(!paused && jump == 1 && duck == 1 && phone == 1); // dès le tick de la reprise
+    Sleep(300); jump = 0; ticker(NULL, .016); CHECK(jump == 1);
+    Sleep(300); jump = 0; ticker(NULL, .016); CHECK(!jump); // puis le joueur retrouve tout
     ticker = NULL;
 }
 static void test_script_stable(void) { // la pause arrête tous les scripts sauf celui qui la demande : jamais depuis un script de passage
@@ -108,6 +122,15 @@ static vise_status_t VISE_CALL f_emit(void *c, vise_str_view_t n, vise_str_view_
     return VISE_OK;
 }
 static wchar_t settings[MAX_PATH]; static HWND game;
+// Téléphone du jeu : une image, une icône, puis des lancements.
+static volatile LONG launched, tiles, refuse_tile, short_table; static uint8_t sent[256 * 256 * 4];
+static vise_status_t VISE_CALL f_picture(void *c, const char *n, uint32_t w, uint32_t h, const uint8_t *p, size_t len, uint64_t *key) { CHECK(c == &h_ui && !strcmp(n, "atlas_menu_icon") && w == 256 && h == 256 && len == sizeof sent); memcpy(sent, p, len); *key = 9; return VISE_OK; }
+static vise_status_t VISE_CALL f_tile(void *c, const char *n, const char *label, uint64_t key, uint32_t *id) { CHECK(c == &h_ui && !strcmp(n, "atlas_menu") && !strcmp(label, "Atlas Menu") && key == 9); if (refuse_tile) return VISE_ERR_INVALID_ARG; tiles++; *id = 77; return VISE_ERR_UNAVAILABLE; } // téléphone rangé : en attente, accepté
+static vise_status_t VISE_CALL f_launch(void *c, uint32_t id, uint32_t *got) { CHECK(c == &h_ui && id == 77); *got = InterlockedExchange(&launched, 0) ? 77 : 0; return VISE_OK; }
+static int fake_ui(void *out, unsigned size) {
+    uint64_t *t = out; CHECK(size == 744); memset(out, 0, size); *(uint32_t *)out = short_table ? 300 : 744;
+    t[16 / 8] = (uintptr_t)&h_ui; t[144 / 8] = (uintptr_t)f_tile; t[384 / 8] = (uintptr_t)f_launch; t[592 / 8] = (uintptr_t)f_picture; return 1;
+}
 static void run(int ms) { // le jeu tourne : un tick toutes les 10 ms
     for (DWORD t = GetTickCount(); GetTickCount() - t < (DWORD)ms; Sleep(10)) {
         MSG m; while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
@@ -157,6 +180,36 @@ static void test_touche_rendue(void) { // la touche qui ferme ne doit pas arrive
     press(VK_END); keys_down[VK_ESCAPE] = (SHORT)0x8000; run(400); blocked = 0; run(60); CHECK(!menu_open && blocked);
     keys_down[VK_ESCAPE] = 0; run(400); blocked = 0; run(60); CHECK(!blocked);
 }
+static void pad_hold(unsigned b, int ms) { fake_pad = (LONG)b; run(ms); fake_pad = 0; run(60); if (!menu_open) run(100); }
+static void pad_press(unsigned b) { pad_hold(b, 60); }
+static void from_phone(unsigned b) { run(550); fake_pad = (LONG)b; launched = 1; run(60); fake_pad = 0; run(60); } // Croix choisit l'icône
+static void test_manette(void) {
+    run(400); static const unsigned alone[] = {PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_OK, PAD_BACK, PAD_R3};
+    for (int i = 0; i < 7; i++) { pad_press(alone[i]); CHECK(!menu_open); } // un seul bouton n'ouvre jamais
+    fake_pad = PAD_R3; run(60); fake_pad = PAD_R3 | PAD_DOWN; run(60); fake_pad = 0; run(60); CHECK(!menu_open); // l'ancienne combinaison n'ouvre plus
+    from_phone(PAD_OK | PAD_SONY); CHECK(menu_open && paused && selected == 0 && page == HOME && by_pad & PAD_SONY); // la Croix qui choisit l'icône ne valide rien dans le menu
+    launched = 1; run(60); CHECK(menu_open); press(VK_END); launched = 1; run(60); CHECK(!menu_open); // un lancement gardé par le téléphone ne rouvre pas
+    from_phone(0); CHECK(menu_open);
+    press(VK_END); settings_page(); pad_press(PAD_DOWN); CHECK(selected == 1); pad_press(PAD_UP); CHECK(selected == 0);
+    int c = opt[COLOUR]; pad_press(PAD_RIGHT); CHECK(opt[COLOUR] == c + 1); pad_press(PAD_LEFT); CHECK(opt[COLOUR] == c);
+    pad_press(PAD_BACK); CHECK(page == HOME && menu_open); pad_press(PAD_OK); CHECK(page == SETTINGS);
+    pad_press(PAD_BACK); pad_press(PAD_BACK); CHECK(!menu_open && !paused);
+    from_phone(PAD_OK); fake_pad = PAD_BACK; run(300); CHECK(!menu_open && paused); // Rond tenu : le jeu attend qu'il soit relâché
+    fake_pad = 0; run(200); CHECK(!paused);
+    from_phone(PAD_OK); fake_pad = PAD_BACK; run(1300); CHECK(!paused); fake_pad = 0; run(100); // une seconde au plus
+    from_phone(PAD_OK); CHECK(by_pad); press(VK_DOWN); CHECK(!by_pad); pad_press(PAD_UP | PAD_SONY); CHECK(by_pad & PAD_SONY); press(VK_END); // le bas du menu suit l'appareil utilisé
+    front = GetDesktopWindow(); from_phone(PAD_OK); CHECK(!menu_open); front = game; run(1100); CHECK(!menu_open);
+}
+static void test_icone(void) {
+    CHECK(tiles == 1); // une seule fois
+    CHECK(!sent[3] && sent[(128 * 256 + 128) * 4 + 3] == 255); // coins transparents, centre plein
+    FILE *f = fopen("build/icone.rgba", "wb"); CHECK(f && fwrite(sent, 1, sizeof sent, f) == sizeof sent); fclose(f); // à regarder
+    vise_plugin_shutdown(&h); tiles = 0; refuse_tile = 1; start(); run(300); CHECK(!tiles && strstr(said, "phone icon refused")); // refusée : le menu marche quand même
+    refuse_tile = 0; run(400); CHECK(tiles == 1); // puis acceptée, sans attendre longtemps
+    press(VK_END); CHECK(menu_open); press(VK_END); vise_plugin_shutdown(&h); tiles = 0; short_table = 1; start(); run(300); CHECK(!tiles && strstr(said, "too old"));
+    vise_plugin_shutdown(&h); short_table = 0; phone_here = 0; start(); run(300); CHECK(!tiles); press(VK_END); CHECK(menu_open); press(VK_END);
+    vise_plugin_shutdown(&h); phone_here = 1; start(); run(300); CHECK(tiles == 1);
+}
 static void test_reglages(void) {
     settings_page(); for (int i = 0; i < 3; i++) press(VK_RIGHT);
     press(VK_DOWN); press(VK_RIGHT); CHECK(opt[COLOUR] == 4 && opt[LANGUAGE] == 1); press(VK_END);
@@ -188,7 +241,7 @@ static void picture(const wchar_t *file, int p) { // image de contrôle, à rega
     CHECK(top == shade(colours[opt[COLOUR]].ink) && row == colours[opt[COLOUR]].ink && row != top && seam == row && foot >> 24 == 0xF2 && (foot & 0xFFFFFF) < 0x202020);
     CHECK(!GdipSaveImageToFile((GpImage *)b, file, &png, NULL)); GdipDisposeImage((GpImage *)b); GdiplusShutdown(t); go(HOME);
 }
-static void test_images(void) {
+static void test_images(void) { by_pad = PAD_SONY; opt[LANGUAGE] = 1; picture(L"build/manette-en.png", HOME); opt[LANGUAGE] = 0; picture(L"build/manette.png", HOME); by_pad = 0;
     windows_language = MAKELANGID(LANG_FRENCH, SUBLANG_FRENCH); defaults();
     picture(L"build/accueil.png", HOME); picture(L"build/parametres.png", SETTINGS);
     opt[LANGUAGE] = 1; picture(L"build/accueil-en.png", HOME); picture(L"build/parametres-en.png", SETTINGS);
@@ -337,12 +390,12 @@ int main(int count, char **args) {
     int half = count < 2 ? 0 : !strcmp(args[1], "menu") ? 1 : !strcmp(args[1], "mods") ? 3 : !strcmp(args[1], "carte") ? 4 : 2; h = full;
     GetModuleFileNameW(NULL, settings, MAX_PATH); wcscpy(settings + wcslen(settings) - 4, L".ini"); DeleteFileW(settings);
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    if (!half || half == 2) { CHECK(!atlas_menu_alive()); test_contraste(); test_images(); test_images_mods(); test_images_boutique(); test_images_publiques(); test_pause(); test_script_stable(); test_demarrage(); }
+    if (!half || half == 2) { CHECK(!atlas_menu_alive()); test_contraste(); test_images(); test_images_mods(); test_images_boutique(); test_images_publiques(); test_pause(); test_commandes(); test_script_stable(); test_demarrage(); }
     WNDCLASSW wc = {.lpfnWndProc = DefWindowProcW, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"FauxJeu"}; RegisterClassW(&wc);
     HWND owner = CreateWindowExW(0, L"FauxJeu", L"", WS_POPUP, 0, 0, 1, 1, NULL, NULL, wc.hInstance, NULL); // jamais montrée : garde le faux jeu hors de la barre des tâches
     game = CreateWindowExW(0, L"FauxJeu", L"Faux jeu", WS_POPUP, -9000, -9000, 1920, 1080, owner, NULL, wc.hInstance, NULL);
     CHECK(game); ShowWindow(game, SW_SHOWNOACTIVATE); front = game; start();
-    if (half < 2) { test_navigation(); test_fin(); test_boucle(); test_couleur(); test_langue(); test_ferme(); test_touche_tenue(); test_touche_rendue(); test_reglages(); test_ini_abime(); }
+    if (half < 2) { test_navigation(); test_fin(); test_boucle(); test_couleur(); test_langue(); test_ferme(); test_touche_tenue(); test_touche_rendue(); test_manette(); test_icone(); test_reglages(); test_ini_abime(); }
     if (!half || half == 3) { test_vivant(); test_accueil_mods(); test_page_mod(); test_repetition(); test_ferme_demande(); test_pause_placement(); test_occupe(); test_contrat_refuse(); test_valeur_vivante(); }
     if (!half || half == 4) { test_place_10(); test_carte(); test_boutique(); }
     if (!half || half == 2) { test_alt_tab(); test_chargement(); test_fenetre(); test_place(); test_dessin_refuse(); test_fenetre_ratee(); test_jeu_muet(); test_fenetre_perdue(); }

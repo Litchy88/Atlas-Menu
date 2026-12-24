@@ -1,10 +1,10 @@
-# 🌴 Atlas Menu — v1.0.0
+# 🌴 Atlas Menu — v1.2.0
 
 [![Discord](https://img.shields.io/badge/Discord-Join%20our%20community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/y5n4WAd8M)
 
 **One in-game menu to install, update and set up Litchy's GTA VI mods. Powered by VODKA and VISE.**
 
-Press **End** while playing. The game pauses, and your mods are one key away. This is not a trainer: it has no cheats.
+Press **End** while playing, or open **Atlas Menu** on the in-game phone with a controller. The game pauses, and your mods are one key away. This is not a trainer: it has no cheats.
 
 ![The main menu](images/menu.png)
 
@@ -34,6 +34,12 @@ Press **End** while playing. The game pauses, and your mods are one key away. Th
 - **Ringtones 1.1.0 or newer:** ringtone and message volumes.
 - **Menu:** 7 colours, English and French. The first launch follows your Windows language.
 
+### 🎮 Keyboard or Controller
+
+- With a controller, take out the phone and open the **Atlas Menu** app. No button combination to learn.
+- DualSense, DualShock 4 and Xbox controllers.
+- On a keyboard, **End** still opens the menu.
+
 ### ⏸️ Real Pause
 
 - The game is paused while the menu is open, and resumes when you close it or press Alt+Tab.
@@ -51,22 +57,22 @@ Atlas Menu is optional: every mod also works without it.
 
 ## 📥 Installation
 
-1. Download `Atlas-Menu-1.0.0.zip` from the [Releases](https://github.com/Litchy88/Atlas-Menu/releases) section.
+1. Download `Atlas-Menu-1.2.0.zip` from the [Releases](https://github.com/Litchy88/Atlas-Menu/releases) section.
 2. Close the game and VODKA completely.
 3. Extract the archive and copy the `plugins` folder into your main VODKA directory, next to `vodka.exe`.
-4. Launch the game and press **End**.
+4. Launch the game and press **End**, or open **Atlas Menu** on the phone.
 
 Your file should be at `plugins/Atlas_Menu.asi`.
 
 ## 🎮 Controls
 
-| Key | Action |
-|---|---|
-| **End** | Open / close the menu |
-| **Up / Down** | Select a line |
-| **Left / Right** | Change a setting (hold to go faster) |
-| **Enter** | Open, confirm or install |
-| **Backspace** or **Esc** | Go back |
+| Keyboard | Controller | Action |
+|---|---|---|
+| **End** | **Atlas Menu** app on the phone | Open the menu |
+| **Up / Down** | **D-pad** | Select a line |
+| **Left / Right** | **D-pad** | Change a setting (hold to go faster) |
+| **Enter** | **Cross** / **A** | Open, confirm or install |
+| **Backspace** or **Esc** | **Circle** / **B** | Go back, then close |
 
 ## 🌐 Internet Use
 
@@ -78,7 +84,9 @@ Atlas Menu only goes online when you open **My mods**. It reads [mods.ini](mods.
 
 ## 🧪 Testing
 
-The last development version (0.3.0) was played on the developer's PC with VODKA 0.9.2 and VISE 0.9.7 at 2560×1440: opening, pausing, the Speedometer and Ringtones pages, and placing the speedometer from a vehicle, with no error in the log.
+Version 1.2.0 was played on the developer's PC with VODKA 0.9.2, VISE 0.9.7 and a DualSense connected by USB, over several sessions: opening from the phone, pausing, closing, and opening the Leonida Atlas map, with no error in the log. Changing settings with a controller was only tested outside the game. DualShock 4, Xbox controllers and Bluetooth were not tested on real hardware.
+
+Version 0.3.0 was played on the developer's PC with VODKA 0.9.2 and VISE 0.9.7 at 2560×1440: opening, pausing, the Speedometer and Ringtones pages, and placing the speedometer from a vehicle, with no error in the log.
 
 Installing and updating from **My mods** was tested outside the game only, with the real downloads of VI Jukebox 1.0.0 and Leonida Atlas 1.1.2.
 
@@ -87,8 +95,8 @@ Automated tests also cover cut connections, damaged files, a full disk and the g
 ## ⚠️ Known Limitations
 
 - Use borderless or windowed mode. The menu is a separate transparent window, so it may not appear in exclusive fullscreen, or in "game capture" recordings.
-- Keyboard only. Controllers are not supported in the menu yet.
-- The Leonida Atlas line, which opens the map, needs a Leonida Atlas version newer than 1.1.2. **F8** always works.
+- The phone app can be on the second page of the phone if you have other mods that add apps.
+- The Leonida Atlas line, which opens the map, needs Leonida Atlas 1.1.3 or newer. **F8** always works.
 - A mod turned off in the VODKA launcher is shown as disabled, and is not updated.
 - My mods is hidden when `enable_plugin_watch` is on in `vise.ini`.
 - Atlas Menu does not update itself, and cannot remove mods.

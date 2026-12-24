@@ -10,8 +10,12 @@
 #include "vise.h"
 #include "atlas_link.h"
 #include "shop.h"
+#include "pad.h"
 
-#define VERSION "1.0.0"
+#define VERSION "1.2.0"
+#ifndef PAD_STATE
+#define PAD_STATE(now) pad_state(now)
+#endif
 #ifndef SERVE_MAX
 #define SERVE_MAX 60000
 #endif
@@ -19,6 +23,7 @@
 // La pause arrête tous les scripts du jeu sauf celui qui la demande (lu dans le code du jeu). Si celui-là finit, VISE ne
 // nous appelle plus et rien ne peut rendre le jeu : ne la demander que depuis un script qui nous appelle sans interruption.
 #define THIS_SCRIPT_ID 0x9410969FAAADA3CBULL
+#define DISABLE_CONTROL 0xF863094301664992ULL // groupe, nom de la commande, oui ; vaut pour un tick
 #define STEADY 10 // ticks de suite, un tiers de seconde
 
 static const vise_host_api_v1 *host;
@@ -38,7 +43,7 @@ static void (*block)(uint32_t);
 enum { HOME, SETTINGS, SHOP, MOD }; // MOD + n : page du mod n
 enum { COLOUR, LANGUAGE, OPTIONS };
 static const struct { const char *key; int max; } options[OPTIONS] = {{"Couleur", 6}, {"Langue", 1}};
-static int opt[OPTIONS], page, selected;
+static int opt[OPTIONS], page, selected; static unsigned by_pad; // boutons de la dernière commande, 0 = clavier
 static wchar_t ini[MAX_PATH];
 // Mods trouvés à l'ouverture, gardés en mémoire jusqu'à la fermeture. Fil d'affichage seulement.
 #define MODS 2
@@ -47,6 +52,7 @@ static const wchar_t *const mod_files[MODS] = {L"VI_Speedometer.asi", L"VI_Ringt
 static struct { HMODULE m; const atlas_link *link; } links[MODS]; static int link_count, with_map;
 static unsigned draws;
 // Leonida Atlas, par messages VISE : elle a répondu ; il faut l'ouvrir dès que le jeu est reparti.
+static volatile LONG phone_asked; // heure du choix de notre icône dans le téléphone, 0 = non
 static volatile LONG map_here, map_wanted; static vise_handle_t listening; static DWORD greeted;
 
 // Vrai aussi si l'autre fil vient d'écrire une heure plus récente que la nôtre.
@@ -55,6 +61,23 @@ static void say(const char *m) { host->log(host->ctx, VISE_LOG_INFO, (vise_str_v
 static int freeze(int yes) {
     vise_native_ctx_v1 c = {.size = sizeof c, .arg_count = 1, .args = {(uint64_t)yes}};
     return host->invoke_native(host->ctx, SET_GAME_PAUSED, &c) == VISE_OK;
+}
+// Le jeu garde les boutons appuyés pendant la pause et les joue à la reprise : Croix faisait sauter, Rond s'accroupir (vidéo du
+// 23 décembre 2026). Commandes que nos boutons déclenchent, nommées par ui_kit_game.luau de VISE. La carte fait pareil.
+static void hold_controls(void) {
+    static const uint32_t names[] = {
+        0x4CF871D0, 0x0F39B3D4, 0x972F8D1E, 0xE8342FF2, 0x580C4473, 0xF1301666, // téléphone, radar, personnages, infos, HUD, phares
+        0xD9D0E1C0, 0x8FFC75D6, 0xCEFD9220, 0xB2F377E8, 0xE30CD707, 0xDE794E3E, 0xDB096B85, 0x06052D11, // saut, course, monter, coup, recharger, abri, accroupi, plongeon
+        0x7DCA9C75, 0xB73BCA77, 0xF19BE385, 0xCEE12B50, 0xD0842EDF, 0xF78D7337, 0x7F8D09B8, 0x9959A6F0, // parler, actions, capacité, armes, caméra, regard arrière
+        0xF6BB7378, 0x424BD2D2, 0xFEFAB9B4, 0x65D24C98, 0x22E0F7E7, 0x9785CE13, 0x889A626F, // interagir, descendre, frein à main, radio, arme du véhicule
+        0x911CB09E, 0x0DC15ADD, 0x6319DB71, 0x4403F97F, 0xB1DA5574, 0x05CA7C52, 0xAD7FCC5B, 0x1AF81D9E, 0xA65EBAB4, 0x65F9EC5B, 0x82A9B758, 0xDEB34313, // menus et téléphone : haut, bas, gauche, droite
+        0x43DBF61F, 0x37933367, 0xC7B5340A, 0x308588E6, 0x22A3B800, 0x156F7119}; // choisir, retour
+    static int told; int refused_one = 0;
+    for (unsigned i = 0; i < 2 * sizeof names / sizeof *names; i++) { // groupes 0 et 2 : personnage, menus
+        vise_native_ctx_v1 c = {.size = sizeof c, .arg_count = 3, .args = {i & 1 ? 2 : 0, names[i / 2], 1}};
+        refused_one |= host->invoke_native(host->ctx, DISABLE_CONTROL, &c) != VISE_OK;
+    }
+    if (refused_one && !told) { told = 1; say("[Atlas_Menu] VISE refused to hold the controls: a button may act when the menu closes"); }
 }
 static void follow_script(void) { // same : ticks de suite depuis le même script
     vise_native_ctx_v1 c = {.size = sizeof c}; uint32_t id = 0;
@@ -68,9 +91,35 @@ static void talk_to_map(void) {
     if (!map_here && GetTickCount() - greeted >= 2000) { greeted = GetTickCount(); TELL("atlas_menu.hello"); } // la carte peut se charger après nous
     if (map_wanted && !menu_open && !held) { map_wanted = 0; say(TELL("atlas_menu.open_map") == VISE_OK ? "[Atlas_Menu] map asked to open" : "[Atlas_Menu] VISE refused to open the map"); }
 }
+// Icône dans le téléphone du jeu, pour ouvrir le menu à la manette sans combinaison de touches. Table d'interface de VISE
+// (game_ui.hpp) : mêmes emplacements en 0.9.1 et 0.9.7, comparés le 23 décembre 2026 ; elle annonce sa taille.
+#define ICON 256
+static uint8_t icon[ICON * ICON * 4]; static volatile LONG icon_ready; // dessinée par le fil d'affichage
+static uint64_t ui[744 / 8]; static uint32_t tile; static DWORD tile_next;
+static void phone_tick(int busy) { // busy : menu ouvert ou à peine fermé, un lancement gardé par le téléphone ne doit pas le rouvrir
+    static int told; uint32_t got = 0; uint64_t key = 0;
+    typedef int (*table_fn)(void *, uint32_t);
+    typedef vise_status_t (VISE_CALL *picture_fn)(void *, const char *, uint32_t, uint32_t, const uint8_t *, size_t, uint64_t *);
+    typedef vise_status_t (VISE_CALL *add_fn)(void *, const char *, const char *, uint64_t, uint32_t *);
+    typedef vise_status_t (VISE_CALL *poll_fn)(void *, uint32_t, uint32_t *);
+    if (tile) {
+        if (((poll_fn)(uintptr_t)ui[384 / 8])((void *)(uintptr_t)ui[16 / 8], tile, &got) == VISE_OK && got == tile && !busy) phone_asked = (LONG)GetTickCount() | 1;
+        return;
+    }
+    if (!icon_ready || (tile_next && (int)(GetTickCount() - tile_next) < 0)) return;
+    HMODULE core = GetModuleHandleW(L"vise_core.dll"); table_fn table = (table_fn)(void *)GetProcAddress(core, "vise_core_get_gameui_api");
+    if (table && table(ui, sizeof ui) != 1) return; // prête un peu après le lancement : redemander à chaque tick, la première icône garde la première page
+    tile_next = (GetTickCount() + 250) | 1; // Spotify réessaie toutes les 5 s : passer avant lui, la première page n'a que deux places libres
+    if (!table || (uint32_t)ui[0] < 600 || !ui[144 / 8] || !ui[384 / 8] || !ui[592 / 8]) { if (!(told & 1)) say("[Atlas_Menu] no phone icon: this VISE is too old"); told |= 1; tile_next += 5000; return; }
+    void *ctx = (void *)(uintptr_t)ui[16 / 8];
+    vise_status_t s = ((picture_fn)(uintptr_t)ui[592 / 8])(ctx, "atlas_menu_icon", ICON, ICON, icon, sizeof icon, &key);
+    if (s == VISE_OK && key) s = ((add_fn)(uintptr_t)ui[144 / 8])(ctx, "atlas_menu", "Atlas Menu", key, &tile); // UNAVAILABLE avec un numéro : posée à la prochaine ouverture du téléphone
+    if (tile) say("[Atlas_Menu] phone icon added");
+    else if (!(told & 2)) { char m[80]; told |= 2; snprintf(m, sizeof m, "[Atlas_Menu] phone icon refused (%d), trying again", (int)s); say(m); }
+}
 static void VISE_CALL tick(void *user, double dt) {
     (void)user; (void)dt;
-    static DWORD opened; char m[120]; if (menu_open) opened = GetTickCount();
+    static DWORD opened; static LONG stopped; char m[120]; if (menu_open) opened = GetTickCount();
     // Le jeu prend pour lui la touche encore enfoncée à la reprise (Entrée fait sauter) : attendre qu'elle soit relâchée, une seconde au plus.
     int letting_go = held && recent(menu_at, 100) && GetTickCount() - opened < 1000;
     int want = (menu_open || serving || letting_go) && recent(beat, 500); // affichage bloqué : le jeu repart quand même
@@ -86,6 +135,9 @@ static void VISE_CALL tick(void *user, double dt) {
             else { snprintf(m, sizeof m, "[Atlas_Menu] game resumed after %lu ms, %u ticks while paused", GetTickCount() - since, still); say(m); }
         } else if (!refused) { refused = 1; say(want ? "[Atlas_Menu] VISE refused the pause, trying again" : "[Atlas_Menu] VISE refused to resume, trying again"); }
     }
+    if (held) stopped = (LONG)GetTickCount() | 1; // 0 = rien à retenir
+    if (stopped && recent(stopped, 500)) hold_controls(); else stopped = 0;
+    phone_tick(menu_open || stopped);
     talk_to_map();
     if (recent(menu_at, 250)) { // le pont de VISE oublie la demande à chaque tick
         HMODULE vh = block ? NULL : GetModuleHandleW(L"ViceHook.dll"); // le pont de VISE seulement, pas un autre ViceHook
@@ -245,7 +297,7 @@ static int paint(GpBitmap *image, float u) { // u = 1 pour un écran de 1080 lig
             text(&p, c, t, 19 * u, 200 * u, y + 9 * u, (MENU_W - 220) * u, StringAlignmentFar);
         }
         GdipFillRectangle(p.g, dip(&p, accent), 0, (high - FOOTER) * u, MENU_W * u, 3 * u); // sépare la dernière ligne du bas
-        text(&p, 0xFFC3CEE0, T("Flèches   Entrée   Échap   Fin", "Arrows   Enter   Esc   End"), 15 * u, 20 * u, (high - 30) * u, 330 * u, StringAlignmentNear);
+        text(&p, 0xFFC3CEE0, !by_pad ? T("Flèches   Entrée   Échap   Fin", "Arrows   Enter   Esc   End") : by_pad & PAD_SONY ? T("Flèches   Croix   Rond", "D-pad   Cross   Circle") : T("Flèches   A   B", "D-pad   A   B"), 15 * u, 20 * u, (high - 30) * u, 330 * u, StringAlignmentNear);
         swprintf(t, 40, L"%d/%d", selected + 1, rows_in(page));
         text(&p, accent, t, 15 * u, (MENU_W - 100) * u, (high - 30) * u, 80 * u, StringAlignmentFar);
     }
@@ -261,6 +313,26 @@ static BOOL CALLBACK biggest(HWND w, LPARAM found) { // la fenêtre du jeu, pas 
     if (*out) GetClientRect(*out, &best);
     if ((int64_t)r.right * r.bottom > (int64_t)best.right * best.bottom) *out = w;
     return TRUE;
+}
+static void block_in(pencil *p, ARGB c, float x, float y, float w, float h, float r) { // rectangle aux coins ronds
+    GpPath *q = NULL; if (GdipCreatePath(FillModeAlternate, &q)) return;
+    GdipAddPathArc(q, x, y, 2 * r, 2 * r, 180, 90); GdipAddPathArc(q, x + w - 2 * r, y, 2 * r, 2 * r, 270, 90);
+    GdipAddPathArc(q, x + w - 2 * r, y + h - 2 * r, 2 * r, 2 * r, 0, 90); GdipAddPathArc(q, x, y + h - 2 * r, 2 * r, 2 * r, 90, 90);
+    GdipClosePathFigure(q); GdipFillPath(p->g, dip(p, c), q); GdipDeletePath(q);
+}
+static void draw_icon(void) { // un petit menu, à la couleur choisie
+    GpBitmap *b = NULL; pencil p; ARGB accent = colours[opt[COLOUR]].ink; int ok = 1;
+    if (icon_ready || GdipCreateBitmapFromScan0(ICON, ICON, 0, PixelFormat32bppARGB, NULL, &b)) return;
+    if ((ok = take(&p, b))) {
+        block_in(&p, shade(accent), 4, 4, 248, 248, 48); block_in(&p, 0xFF14151F, 10, 10, 236, 236, 42);
+        for (int i = 0; i < 4; i++) block_in(&p, i == 1 ? accent : i ? 0xFF4A4F63 : 0xFFFFFFFF, i == 1 ? 34 : 50, 50 + i * 43.f, i == 1 ? 188 : i ? 156 : 100, 26, 13);
+    }
+    lift(&p);
+    for (int i = 0; ok && i < ICON * ICON; i++) {
+        ARGB c = 0; ok = !GdipBitmapGetPixel(b, i % ICON, i / ICON, &c);
+        icon[i * 4] = (uint8_t)(c >> 16); icon[i * 4 + 1] = (uint8_t)(c >> 8); icon[i * 4 + 2] = (uint8_t)c; icon[i * 4 + 3] = (uint8_t)(c >> 24);
+    }
+    GdipDisposeImage((GpImage *)b); icon_ready = ok;
 }
 typedef struct { HWND w; HDC dc; HBITMAP dib; HGDIOBJ old; GpBitmap *image; int wide, high, visible; } layer;
 static void drop(layer *l) {
@@ -295,25 +367,34 @@ static int in_front(void) {
     DWORD pid = 0; HWND w = GetForegroundWindow();
     return w && !IsIconic(w) && GetWindowThreadProcessId(w, &pid) && pid == GetCurrentProcessId();
 }
+// Boutons de la manette, rangés comme les touches de keyboard(). Aucun n'ouvre le menu : c'est l'icône du téléphone.
+static unsigned pad_keys(unsigned b) {
+    return (b & PAD_UP ? 2 : 0) | (b & PAD_DOWN ? 4 : 0) | (b & PAD_LEFT ? 8 : 0) | (b & PAD_RIGHT ? 16 : 0) | (b & PAD_OK ? 32 : 0) | (b & PAD_BACK ? 128 : 0);
+}
 // Lit le clavier avec GetAsyncKeyState : register_key de VISE se tait avec la génération d'images.
 static int keyboard(int front, DWORD now) { // 1 = redessiner, 2 = réglage changé
     static const int keys[] = {VK_END, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_BACK, VK_ESCAPE};
     static int down_since[8], drain; static DWORD next[8]; // 1 = enfoncée menu ouvert, 2 = avant
-    int result = 0, any = 0, before = page;
+    int result = 0, any = 0, before = page; unsigned buttons = PAD_STATE(now), by_button = pad_keys(buttons);
+    static unsigned pad_last; static DWORD pad_when; if (buttons & ~PAD_SONY) { pad_last = buttons; pad_when = now; }
+    LONG when = InterlockedExchange(&phone_asked, 0); int asked = when && recent(when, 500) && !menu_open;
+    if (asked) down_since[0] = 0;
     for (int i = 0; i < 8; i++) {
         int repeat = 0;
-        if (!front || !(GetAsyncKeyState(keys[i]) & 0x8000)) { down_since[i] = 0; continue; }
+        int key = GetAsyncKeyState(keys[i]) & 0x8000;
+        if (!front || (!key && !(by_button >> i & 1) && !(asked && !i))) { down_since[i] = 0; continue; }
         any = 1;
         if (down_since[i]) { // les flèches se répètent ; Gauche et Droite, seulement sur la page d'un mod
             if (down_since[i] == 2 || i < 1 || i > (page >= MOD ? 4 : 2) || (int)(now - next[i]) < 0) continue;
             repeat = 1;
         }
+        by_pad = key ? 0 : asked && !i ? now - pad_when < 2000 ? pad_last : 0 : buttons; // icône choisie : dernier appareil touché
         next[i] = now + (!repeat ? 400 : i > 2 ? 50 : 100);
         down_since[i] = menu_open ? 1 : 2;
         if (!menu_open) {
             if (i || serving || !recent(ticked, 1000)) continue; // jeu en chargement : la pause arriverait en retard
             if (!find_links()) { trace("not opened: a mod is using the keyboard"); continue; }
-            go(HOME); map_wanted = 0; menu_open = 1; result |= 1; trace("opened");
+            go(HOME); map_wanted = 0; menu_open = 1; result |= 1; trace(asked ? "opened from the phone" : "opened");
             for (int k = 0; k < 8; k++) down_since[k] = 2;
             break;
         }
@@ -391,7 +472,7 @@ static void show_loop(HWND window) {
         raise_(&menu, again);
     }
     if (unsaved) store();
-    release_links(); drop(&menu);
+    pad_close(); release_links(); drop(&menu);
 }
 static DWORD WINAPI show(void *module) {
     ULONG_PTR token; GdiplusStartupInput in = {1, NULL, FALSE, FALSE};
@@ -402,6 +483,7 @@ static DWORD WINAPI show(void *module) {
     HWND window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, // transparente aux clics, ne prend jamais le clavier
         wc.lpszClassName, L"Atlas Menu", WS_POPUP, 0, 0, 1, 1, NULL, NULL, module, NULL);
     trace_open(); trace(VERSION " started");
+    draw_icon();
     if (window) { show_loop(window); DestroyWindow(window); }
     else { snprintf(note, sizeof note, "[Atlas_Menu] cannot create the window, Windows error %lu", GetLastError()); noted = 1; }
     UnregisterClassW(wc.lpszClassName, module);
@@ -429,7 +511,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *h, vise_plugin_info_v1 *info) {
     if (!h || !info) return VISE_ERR_INVALID_ARG;
     if (h->abi_major != 1 || h->abi_minor < 1 || h->size < offsetof(vise_host_api_v1, is_menu_open)) return VISE_ERR_ABI_MISMATCH;
     HMODULE self = NULL;
-    host = h; menu_open = serving = noted = 0; held = refused = 0; same = waited = script = 0; map_here = map_wanted = 0; greeted = GetTickCount() - 2000;
+    host = h; menu_open = serving = noted = 0; held = refused = 0; same = waited = script = 0; map_here = map_wanted = phone_asked = 0; tile = 0; tile_next = 0; greeted = GetTickCount() - 2000;
     beat = menu_at = ticked = (LONG)(GetTickCount() - 2000);
     *info = (vise_plugin_info_v1){sizeof *info, 1, 1, {"Atlas Menu", 10}, {VERSION, sizeof VERSION - 1}, {"Litchy", 6}};
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)(void *)tick, &self);
@@ -443,7 +525,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *h, vise_plugin_info_v1 *info) {
     static const vise_str_view_t answer = {"atlas_menu.map_ready", 20}; // messages : ABI 1.3, facultatifs
     if (h->abi_minor >= 3 && h->size >= offsetof(vise_host_api_v1, register_script) && h->subscribe_event && h->unsubscribe_event && h->emit_event &&
         h->subscribe_event(h->ctx, answer, map_ready, NULL, &listening) != VISE_OK) listening = (vise_handle_t){0};
-    say("[Atlas_Menu] " VERSION " loaded, End = menu");
+    say("[Atlas_Menu] " VERSION " loaded, End = menu, controller = icon in the phone");
     if (fresh || shop_failed) { char t[96]; snprintf(t, sizeof t, "[Atlas_Menu] mods installed: %d, failed and undone: %d", fresh, shop_failed); say(t); }
     return VISE_OK;
 }
