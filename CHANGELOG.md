@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0 (2026-12-24)
+
+- New page for VI Markers: show or hide the markers, list them by distance, change or delete them.
+- VI Markers can be installed from **My mods**.
+
 ## 1.2.0 (2026-12-24)
 
 - Controller support: open **Atlas Menu** from the in-game phone, then use the D-pad, Cross / A and Circle / B.

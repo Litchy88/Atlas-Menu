@@ -12,19 +12,19 @@ static volatile LONG miss; static BOOL WINAPI fake_enum(WNDENUMPROC f, LPARAM l)
 #define GetUserDefaultUILanguage fake_language
 #define UpdateLayeredWindow fake_update
 // Deux faux mods, présents ou non ; 3 = chargé sans notre export.
-static volatile LONG mod_here[2]; static int kept_mods; static void *fake_link(int i);
-static void *link0(void) { return fake_link(0); } static void *link1(void) { return fake_link(1); }
+static volatile LONG mod_here[3]; static int kept_mods; static void *fake_link(int i);
+static void *link0(void) { return fake_link(0); } static void *link1(void) { return fake_link(1); } static void *link2(void) { return fake_link(2); }
 static BOOL WINAPI fake_get(DWORD flags, LPCWSTR n, HMODULE *m) {
     if (flags) return GetModuleHandleExW(flags, n, m);
-    int i = !wcscmp(n, L"VI_Speedometer.asi") ? 0 : !wcscmp(n, L"VI_Ringtones.asi") ? 1 : -1;
+    int i = !wcscmp(n, L"VI_Speedometer.asi") ? 0 : !wcscmp(n, L"VI_Ringtones.asi") ? 1 : !wcscmp(n, L"VI_Markers.asi") ? 2 : -1;
     if (i < 0 || !mod_here[i]) return FALSE;
     kept_mods++; *m = (HMODULE)(intptr_t)(i + 1); return TRUE;
 }
 static int fake_ui(void *out, unsigned size); static volatile LONG phone_here = 1;
 static FARPROC WINAPI fake_proc(HMODULE m, LPCSTR n) {
     if (!strcmp(n, "vise_core_get_gameui_api")) return phone_here ? (FARPROC)(void *)fake_ui : NULL;
-    intptr_t i = (intptr_t)m - 1; if (i != 0 && i != 1) return GetProcAddress(m, n);
-    return mod_here[i] == 3 || strcmp(n, "atlas_link_v1") ? NULL : (FARPROC)(void *)(i ? link1 : link0);
+    intptr_t i = (intptr_t)m - 1; if (i < 0 || i > 2) return GetProcAddress(m, n);
+    return mod_here[i] == 3 || strcmp(n, "atlas_link_v1") ? NULL : (FARPROC)(void *)(i == 2 ? link2 : i ? link1 : link0);
 }
 static BOOL WINAPI fake_free(HMODULE m) { (void)m; kept_mods--; return TRUE; }
 #define GetModuleHandleExW fake_get
@@ -107,9 +107,17 @@ static int row0(int i, int en, wchar_t *l, wchar_t *v) { v[0] = 0; swprintf(l, 4
 static int row1(int i, int en, wchar_t *l, wchar_t *v) { wcscpy(l, i ? (en ? L"Message volume" : L"Volume des messages") : en ? L"Ringtone volume" : L"Volume de la sonnerie"); wcscpy(v, i ? (en ? L"game sound" : L"son du jeu") : L"100 %"); return 0; }
 static int turn0(int i, int way, int repeat) { turns++; last_i = i; last_way = way; repeats += repeat; return close_it; }
 static int is_busy(void) { return busy0; } static int never(void) { return 0; }
+static volatile LONG markers = 13; // VI Markers : le nombre de lignes change pendant que la page est ouverte
+static int row2(int i, int en, wchar_t *l, wchar_t *v) {
+    static const wchar_t *const names[] = {L"Étoile", L"Maison", L"Voiture", L"Arme", L"Argent", L"Magasin", L"Trésor", L"Danger", L"Photo", L"Question"}; (void)en; v[0] = 0;
+    if (i == markers - 1) { wcscpy(l, L"Tout supprimer"); return 1; }
+    if (!i) { wcscpy(l, L"Afficher sur la carte"); wcscpy(v, L"Oui"); } else if (i == 1) { wcscpy(l, L"Valider = supprimer"); wcscpy(v, L"Page 1/2"); }
+    else { swprintf(l, 48, i < 11 ? L"%d.  %d m" : L"%d.  12,3 km", i - 1, i * 85); wcscpy(v, i == 4 ? L"Valider encore" : names[i - 2]); }
+    return 0;
+}
 static void *fake_link(int i) {
-    static atlas_link k[2] = {{sizeof(atlas_link), {L"Compteur", L"Speedometer"}, 10, row0, turn0, is_busy}, {sizeof(atlas_link), {L"Sonneries", L"Ringtones"}, 2, row1, turn0, never}};
-    k[0].size = bad_size ? 8 : sizeof(atlas_link); return mod_here[i] == 2 ? NULL : &k[i];
+    static atlas_link k[3] = {[2] = {sizeof(atlas_link), {L"Repères", L"Markers"}, 13, row2, turn0, never}, [0] = {sizeof(atlas_link), {L"Compteur", L"Speedometer"}, 10, row0, turn0, is_busy}, {sizeof(atlas_link), {L"Sonneries", L"Ringtones"}, 2, row1, turn0, never}};
+    k[0].size = bad_size ? 8 : sizeof(atlas_link); k[2].rows = (int)markers; return mod_here[i] == 2 ? NULL : &k[i];
 }
 // Messages entre mods : la carte répond, ou non.
 static vise_event_fn listener; static int hellos, opens, opened_paused, map_answers, unsubscribed;
@@ -252,6 +260,7 @@ static void test_images_mods(void) {
     CHECK(link_count == 2 && rows_in(HOME) == 4 && rows_in(MOD) == 10 && rows_in(MOD + 1) == 2);
     picture(L"build/accueil-mods.png", HOME); picture(L"build/compteur.png", MOD); picture(L"build/sonneries.png", MOD + 1);
     opt[LANGUAGE] = 1; picture(L"build/accueil-mods-en.png", HOME); picture(L"build/compteur-en.png", MOD); picture(L"build/sonneries-en.png", MOD + 1);
+    mod_here[2] = 1; find_links(); CHECK(link_count == 3 && rows_in(MOD + 2) == 13); go(MOD + 2); selected = 4; picture(L"build/menu-reperes.png", MOD + 2); mod_here[2] = 0;
     release_links(); CHECK(!link_count && !kept_mods); mod_here[0] = mod_here[1] = 0; map_here = 0; defaults();
 }
 static void fake_shop(void) { // six états et un téléchargement
@@ -266,11 +275,11 @@ static void test_images_boutique(void) {
     shop_list = SHOP_OFFLINE; CHECK(rows_in(SHOP) == 1); picture(L"build/boutique-hors-ligne.png", SHOP); shop_list = SHOP_IDLE; shop_count = 0; shop_root[0] = 0; defaults();
 }
 static void test_images_publiques(void) { // pour la page GitHub
-    static const struct { const wchar_t *name, *version; int state; } rows[] = {{L"Speedometer", L"1.1.1", SHOP_CURRENT}, {L"Ringtones", L"1.1.1", SHOP_OLD}, {L"VI Jukebox", L"1.0.0", SHOP_ABSENT}, {L"Leonida Atlas", L"1.1.2", SHOP_ABSENT}};
-    mod_here[0] = mod_here[1] = 1; map_here = 1; find_links(); defaults(); opt[LANGUAGE] = 1; wcscpy(shop_root, L"C:\\faux"); CHECK(rows_in(HOME) == 5); picture(L"build/menu.png", HOME);
-    shop_list = SHOP_READY; shop_count = 4; for (int i = 0; i < 4; i++) { shop_mod *m = &shop_mods[i]; memset(m, 0, sizeof *m); wcscpy(m->name[1], rows[i].name); wcscpy(m->version, rows[i].version); m->state = rows[i].state; }
-    shop_job = 1; shop_which = 3; shop_percent = 42; picture(L"build/my-mods.png", SHOP); shop_job = 0; shop_which = -1; shop_list = SHOP_IDLE; shop_count = 0; shop_root[0] = 0;
-    release_links(); mod_here[0] = mod_here[1] = 0; map_here = 0; find_links(); defaults();
+    static const struct { const wchar_t *name, *version; int state; } rows[] = {{L"Speedometer", L"1.1.2", SHOP_CURRENT}, {L"Ringtones", L"1.1.2", SHOP_OLD}, {L"VI Markers", L"1.0.0", SHOP_CURRENT}, {L"VI Jukebox", L"1.0.0", SHOP_ABSENT}, {L"Leonida Atlas", L"1.1.3", SHOP_ABSENT}};
+    mod_here[0] = mod_here[1] = mod_here[2] = 1; map_here = 1; find_links(); defaults(); opt[LANGUAGE] = 1; wcscpy(shop_root, L"C:\\faux"); CHECK(rows_in(HOME) == 6); picture(L"build/menu.png", HOME);
+    shop_list = SHOP_READY; shop_count = 5; for (int i = 0; i < 5; i++) { shop_mod *m = &shop_mods[i]; memset(m, 0, sizeof *m); wcscpy(m->name[1], rows[i].name); wcscpy(m->version, rows[i].version); m->state = rows[i].state; }
+    shop_job = 1; shop_which = 4; shop_percent = 42; picture(L"build/my-mods.png", SHOP); shop_job = 0; shop_which = -1; shop_list = SHOP_IDLE; shop_count = 0; shop_root[0] = 0;
+    release_links(); mod_here[0] = mod_here[1] = mod_here[2] = 0; map_here = 0; find_links(); defaults();
 }
 static HWND panel(void) {
     DWORD who; HWND w = NULL;
@@ -301,6 +310,8 @@ static void test_accueil_mods(void) {
     mods(0, 0); press(VK_END); CHECK(rows_in(HOME) == 1); press(VK_END);
 }
 static void test_page_mod(void) {
+    mod_here[2] = 1; press(VK_END); CHECK(link_count == 1); press(VK_RETURN); press(VK_UP); CHECK(page == MOD && selected == 12);
+    markers = 5; fake_link(2); run(60); CHECK(selected == 4 && menu_open); press(VK_DOWN); CHECK(!selected); press(VK_END); markers = 13; mod_here[2] = 0; // des lignes en moins : la sélection suit
     mods(1, 1); press(VK_END); press(VK_RETURN); CHECK(page == MOD && !turns); press(VK_DOWN); press(VK_RIGHT); CHECK(turns == 1 && last_i == 1 && last_way == 1);
     press(VK_LEFT); CHECK(last_way == -1); press(VK_RETURN); CHECK(turns == 3 && last_way == 0 && !repeats); press(VK_ESCAPE); CHECK(page == HOME && menu_open); press(VK_END);
 }

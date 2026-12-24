@@ -1,4 +1,4 @@
-ATLAS MENU 1.2.0 - Windows 10 or 11 x64 - Single player
+ATLAS MENU 1.3.0 - Windows 10 or 11 x64 - Single player
 Made for GTA VI build 1.0.2.1, with VODKA and VISE.
 The game, VODKA and VISE are not bundled.
 

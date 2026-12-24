@@ -4,7 +4,8 @@ Set-Location $PSScriptRoot
 New-Item -ItemType Directory -Force build | Out-Null
 $zig = if ($env:ZIG) { $env:ZIG } else { "$PSScriptRoot\..\Outils\zig-windows-x86_64-0.13.0\zig.exe" }
 # Le contrat avec les autres mods doit être le même partout.
-foreach ($partage in 'atlas_link.h', 'pad.h') { foreach ($mod in 'VI_Speedometer', 'VI_Ringtones') {
+foreach ($partage in 'atlas_link.h', 'pad.h') { foreach ($mod in 'VI_Speedometer', 'VI_Ringtones', 'VI_Markers') {
+    if ($mod -eq 'VI_Markers' -and $partage -eq 'pad.h') { continue } # le sien lit Triangle et Carré
     $copie = "$PSScriptRoot\..\$mod\src\$partage"
     if ((Test-Path $copie) -and (Get-FileHash $copie).Hash -ne (Get-FileHash "src\$partage").Hash) { throw "$partage différent dans $mod" }
 } }

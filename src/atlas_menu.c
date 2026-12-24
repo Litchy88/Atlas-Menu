@@ -12,7 +12,7 @@
 #include "shop.h"
 #include "pad.h"
 
-#define VERSION "1.2.0"
+#define VERSION "1.3.0"
 #ifndef PAD_STATE
 #define PAD_STATE(now) pad_state(now)
 #endif
@@ -46,9 +46,9 @@ static const struct { const char *key; int max; } options[OPTIONS] = {{"Couleur"
 static int opt[OPTIONS], page, selected; static unsigned by_pad; // boutons de la dernière commande, 0 = clavier
 static wchar_t ini[MAX_PATH];
 // Mods trouvés à l'ouverture, gardés en mémoire jusqu'à la fermeture. Fil d'affichage seulement.
-#define MODS 2
+#define MODS 3
 #define MOD_ROWS 16 // au-delà, la page sortirait de l'écran
-static const wchar_t *const mod_files[MODS] = {L"VI_Speedometer.asi", L"VI_Ringtones.asi"};
+static const wchar_t *const mod_files[MODS] = {L"VI_Speedometer.asi", L"VI_Ringtones.asi", L"VI_Markers.asi"};
 static struct { HMODULE m; const atlas_link *link; } links[MODS]; static int link_count, with_map;
 static unsigned draws;
 // Leonida Atlas, par messages VISE : elle a répondu ; il faut l'ouvrir dès que le jeu est reparti.
@@ -447,6 +447,7 @@ static void show_loop(HWND window) {
         if (working && !shop_job) { trace("shop: list %ld, %ld mods", shop_list, shop_count); for (int i = 0; i < shop_count; i++) trace("shop: %ls state %ld error %ld", shop_mods[i].key, shop_mods[i].state, shop_mods[i].error); }
         working = shop_job != 0;
         if (page == SHOP && selected >= rows_in(SHOP)) selected = 0; // liste relue, plus courte
+        else if (selected >= rows_in(page)) selected = rows_in(page) - 1; // un mod a retiré des lignes
         if (did & 2) { unsaved = 1; changed = now; }
         // Le jeu se ferme sans prévenir : ne pas attendre l'arrêt pour enregistrer.
         if (unsaved && (!menu_open || now - changed > 1000)) {

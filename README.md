@@ -1,4 +1,4 @@
-# 🌴 Atlas Menu — v1.2.0
+# 🌴 Atlas Menu — v1.3.0
 
 [![Discord](https://img.shields.io/badge/Discord-Join%20our%20community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/y5n4WAd8M)
 
@@ -25,6 +25,7 @@ Press **End** while playing, or open **Atlas Menu** on the in-game phone with a 
 |---|---|
 | [VI Speedometer](https://github.com/Litchy88/VI-Speedometer) | Customizable speedometer |
 | [VI Ringtones](https://github.com/Litchy88/VI-Ringtones) | Your own ringtones and message sound |
+| [VI Markers](https://github.com/Litchy88/VI-Markers) | Up to 50 markers with 10 icons on the map |
 | [VI Jukebox](https://github.com/Litchy88/VI-Jukebox) | Your own music on the radio and the phone |
 | [Leonida Atlas](https://github.com/Litchy88/Leonida-Atlas) | Interactive map |
 
@@ -32,6 +33,7 @@ Press **End** while playing, or open **Atlas Menu** on the in-game phone with a 
 
 - **Speedometer 1.1.0 or newer:** every setting, including its position.
 - **Ringtones 1.1.0 or newer:** ringtone and message volumes.
+- **Markers 1.0.0 or newer:** show or hide your markers, list them by distance, change or delete them.
 - **Menu:** 7 colours, English and French. The first launch follows your Windows language.
 
 ### 🎮 Keyboard or Controller
@@ -52,12 +54,12 @@ Atlas Menu is optional: every mod also works without it.
 |---|---|
 | Operating system | Windows 10 or 11 x64 |
 | GTA VI | build 1.0.2.1 |
-| VODKA | tested in game with 0.9.2 |
-| VISE | tested in game with 0.9.7 |
+| VODKA | 0.9.2 (Atlas Menu 1.2.0 was tested in game with it) |
+| VISE | 0.9.7 (Atlas Menu 1.2.0 was tested in game with it) |
 
 ## 📥 Installation
 
-1. Download `Atlas-Menu-1.2.0.zip` from the [Releases](https://github.com/Litchy88/Atlas-Menu/releases) section.
+1. Download `Atlas-Menu-1.3.0.zip` from the [Releases](https://github.com/Litchy88/Atlas-Menu/releases) section.
 2. Close the game and VODKA completely.
 3. Extract the archive and copy the `plugins` folder into your main VODKA directory, next to `vodka.exe`.
 4. Launch the game and press **End**, or open **Atlas Menu** on the phone.
@@ -83,6 +85,8 @@ Atlas Menu only goes online when you open **My mods**. It reads [mods.ini](mods.
 **Leonida Atlas** is a 344 MB download, for the first install and for every update.
 
 ## 🧪 Testing
+
+Version 1.3.0, which adds the Markers page, has not been played yet: it was only tested outside the game.
 
 Version 1.2.0 was played on the developer's PC with VODKA 0.9.2, VISE 0.9.7 and a DualSense connected by USB, over several sessions: opening from the phone, pausing, closing, and opening the Leonida Atlas map, with no error in the log. Changing settings with a controller was only tested outside the game. DualShock 4, Xbox controllers and Bluetooth were not tested on real hardware.
 
